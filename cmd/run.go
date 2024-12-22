@@ -15,16 +15,25 @@ var runCmd = &cobra.Command{
 	Example:            "ccrun run <command> <args>",
 	DisableFlagParsing: true, // Disabled so this function does try to parse flags we don't know yet.
 	Run: func(cmd *cobra.Command, args []string) {
-		run(args)
+		exitCode := run(args)
+		os.Exit(exitCode)
 	},
 }
 
-func getHostname() string {
-	hostname, err := os.ReadFile("/proc/sys/kernel/hostname")
-	if err != nil {
-		log.Fatal(err)
+type containerBase struct {
+	hostname               string
+	cleanupAfterCompletion bool
+	chrootDirectory        string
+}
+
+var container containerBase
+
+func initContainer() {
+	container = containerBase{
+		hostname:               "container",
+		cleanupAfterCompletion: true,
+		chrootDirectory:        "/var/lib/containers/my_root",
 	}
-	return string(hostname)
 }
 
 func setupChroot(newRoot string) error {
@@ -56,27 +65,29 @@ func setupChroot(newRoot string) error {
 	if err := os.MkdirAll(newRoot+"/lib", 0755); err != nil {
 		return err
 	}
-	if err := exec.Command("cp", "/lib/ld-musl-aarch64.so.1", newRoot+"/lib/ld-musl-aarch64.so.1").Run(); err != nil {
+	if err := exec.Command(
+		"cp",
+		"/lib/ld-musl-aarch64.so.1",
+		newRoot+"/lib/ld-musl-aarch64.so.1",
+	).Run(); err != nil {
 		return err
 	}
 
 	if err := syscall.Chroot(newRoot); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if err := os.Chdir("/"); err != nil {
-		log.Fatal(err)
+		return err
 	}
 
 	return nil
 }
 
-func run(args []string) {
+func run(args []string) int {
 	if len(args) == 0 {
 		fmt.Println("No command provided")
-		return
+		return 1
 	}
-
-	fmt.Println("Parent process hostname before setting:", getHostname())
 
 	command := exec.Command(
 		"/proc/self/exe",
@@ -95,25 +106,37 @@ func run(args []string) {
 
 	if err := command.Start(); err != nil {
 		log.Fatal(err)
-		return
+		return 1
 	}
+
+	defer cleanup()
 
 	// Return the exit code of the command
 	if err := command.Wait(); err != nil {
-		os.Exit(err.(*exec.ExitError).ExitCode())
+		return err.(*exec.ExitError).ExitCode()
 	}
-	os.Exit(0)
+
+	return 0
+}
+
+func cleanup() {
+	if container.cleanupAfterCompletion {
+		err := os.RemoveAll(container.chrootDirectory)
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
 }
 
 func init() {
+	initContainer()
+
 	if len(os.Args) > 1 && os.Args[1] == "child" {
-		if err := syscall.Sethostname([]byte("container")); err != nil {
+		if err := syscall.Sethostname([]byte(container.hostname)); err != nil {
 			log.Fatal(err)
 		}
-		fmt.Println("Child process hostname after setting", getHostname())
 
-		newRoot := "/var/lib/containers/my_root"
-		err := setupChroot(newRoot)
+		err := setupChroot(container.chrootDirectory)
 		if err != nil {
 			log.Fatal(err)
 		}
