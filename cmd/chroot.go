@@ -80,6 +80,8 @@ func setupChroot(newRoot string) error {
 		"cat",
 		"mount",
 		"hostname",
+		"mkdir",
+		"sleep",
 		"ps",
 		"unmount",
 		"unshare",

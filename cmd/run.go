@@ -88,7 +88,7 @@ func baseRun(args []string) int {
 		GidMappings: []syscall.SysProcIDMap{
 			{
 				ContainerID: 0,
-				HostID:      os.Getpid(),
+				HostID:      os.Getgid(),
 				Size:        1,
 			},
 		},
@@ -100,7 +100,7 @@ func baseRun(args []string) int {
 
 	// The command Start runs the command again, now in the new namespace
 	if err := command.Start(); err != nil {
-		log.Fatal(err)
+		log.Fatal("Start base ", err)
 	}
 	fmt.Printf("New namespace created with PID: %d\n", command.Process.Pid)
 

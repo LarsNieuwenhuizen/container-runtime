@@ -21,7 +21,7 @@ func initContainer() {
 	container = ContainerBase{
 		Hostname:               name,
 		CleanupAfterCompletion: true,
-		ChrootDirectory:        "/var/lib/containers/" + name,
+		ChrootDirectory:        "/home/lars/containers/" + name,
 	}
 }
 
