@@ -39,6 +39,10 @@ func initialization() {
 		log.Fatal("Chroot ", err)
 	}
 
+	if err := syscall.Sethostname([]byte(container.Hostname)); err != nil {
+		log.Fatal("Hostname: ", err)
+	}
+
 	if os.Args[0] == "initialization" {
 		joinedCommand := strings.Join(os.Args[1:], "")
 		runInContainerPostSetup(joinedCommand)
