@@ -2,11 +2,12 @@ package cmd
 
 import (
 	"fmt"
-	"github.com/LarsNieuwenhuizen/container-runtime/helpers"
+	"github.com/moby/sys/reexec"
 	"github.com/spf13/cobra"
 	"log"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 )
 
@@ -16,103 +17,95 @@ var runCmd = &cobra.Command{
 	Example:            "ccrun run <command> <args>",
 	DisableFlagParsing: true, // Disabled so this function does try to parse flags we don't know yet.
 	Run: func(cmd *cobra.Command, args []string) {
-		defer cleanup()
-		exitCode := run(args)
-		exit(exitCode)
+		exitCode := baseRun(args)
+		os.Exit(exitCode)
 	},
 }
 
-type ContainerBase struct {
-	hostname               string
-	cleanupAfterCompletion bool
-	chrootDirectory        string
-}
-
-var container ContainerBase
-
-func initContainer() {
-	name, _ := helpers.GetRandomString(5)
-	container = ContainerBase{
-		hostname:               name,
-		cleanupAfterCompletion: true,
-		chrootDirectory:        "/var/lib/containers/" + name,
+func init() {
+	reexec.Register("initialization", initialization)
+	if reexec.Init() {
+		os.Exit(0)
 	}
 }
 
-func setupChroot(newRoot string) error {
-	err := os.MkdirAll(newRoot+"/bin", 0755)
+func initialization() {
+	initContainer()
+	if err := mountProc(container.ChrootDirectory); err != nil {
+		log.Fatal("init mount proc ", err)
+	}
+	err := pivotRoot(container.ChrootDirectory)
 	if err != nil {
-		return err
+		log.Fatal("Chroot ", err)
 	}
 
-	// Add busybox
-	if err := exec.Command("cp", "/bin/busybox", newRoot+"/bin/busybox").Run(); err != nil {
-		return err
+	if os.Args[0] == "initialization" {
+		joinedCommand := strings.Join(os.Args[1:], "")
+		runInContainerPostSetup(joinedCommand)
+		os.Exit(0)
 	}
-
-	// Add basic shell
-	binaries := []string{
-		"sh",
-		"ls",
-	}
-	for _, binary := range binaries {
-		if err := os.Symlink(
-			"/bin/busybox",
-			newRoot+"/bin/"+binary,
-		); err != nil {
-			return err
-		}
-	}
-
-	// Copy necessary musl library
-	if err := os.MkdirAll(newRoot+"/lib", 0755); err != nil {
-		return err
-	}
-	if err := exec.Command(
-		"cp",
-		"/lib/ld-musl-aarch64.so.1",
-		newRoot+"/lib/ld-musl-aarch64.so.1",
-	).Run(); err != nil {
-		return err
-	}
-
-	if err := syscall.Chroot(newRoot); err != nil {
-		return err
-	}
-	if err := os.Chdir("/"); err != nil {
-		return err
-	}
-
-	return nil
 }
 
-func run(args []string) int {
+func runInContainerPostSetup(cmd string) {
+	args := strings.Split(cmd, " ")
+	command := exec.Command(args[0], args[1:]...)
+
+	command.Stdin = os.Stdin
+	command.Stdout = os.Stdout
+	command.Stderr = os.Stderr
+
+	if err := command.Run(); err != nil {
+		log.Fatal("runInContainerPostSetup ", err)
+	}
+}
+
+/**
+ * This method sets up the base and creates the namespace for the container
+ */
+func baseRun(args []string) int {
 	if len(args) == 0 {
 		fmt.Println("No command provided")
 		return 1
 	}
 
-	command := exec.Command(
-		"/proc/self/exe",
-		append(
-			[]string{"child"},
-			args...,
-		)...,
-	)
+	stringedArgs := strings.Join(args, " ")
+	command := reexec.Command("initialization", stringedArgs)
+
 	command.SysProcAttr = &syscall.SysProcAttr{
-		Cloneflags: syscall.CLONE_NEWUTS | syscall.CLONE_PIDFD,
+		Cloneflags: syscall.CLONE_NEWUTS |
+			syscall.CLONE_NEWPID |
+			syscall.CLONE_NEWNS |
+			syscall.CLONE_NEWIPC |
+			syscall.CLONE_NEWNET |
+			syscall.CLONE_NEWUSER,
+		UidMappings: []syscall.SysProcIDMap{
+			{
+				ContainerID: 0,
+				HostID:      os.Getuid(),
+				Size:        1,
+			},
+		},
+		GidMappings: []syscall.SysProcIDMap{
+			{
+				ContainerID: 0,
+				HostID:      os.Getpid(),
+				Size:        1,
+			},
+		},
 	}
 
 	command.Stdin = os.Stdin
 	command.Stdout = os.Stdout
 	command.Stderr = os.Stderr
 
+	// The command Start runs the command again, now in the new namespace
 	if err := command.Start(); err != nil {
 		log.Fatal(err)
-		return 1
 	}
+	fmt.Printf("New namespace created with PID: %d\n", command.Process.Pid)
 
 	// Return the exit code of the command
+	// Wait actually waits for the process to finish
 	if err := command.Wait(); err != nil {
 		return err.(*exec.ExitError).ExitCode()
 	}
@@ -122,39 +115,10 @@ func run(args []string) int {
 
 func cleanup() {
 	fmt.Println(container)
-	if container.cleanupAfterCompletion {
-		err := os.RemoveAll(container.chrootDirectory)
+	if container.CleanupAfterCompletion {
+		err := os.RemoveAll(container.ChrootDirectory)
 		if err != nil {
 			log.Fatal(err)
 		}
 	}
-}
-
-func init() {
-	if len(os.Args) > 1 && os.Args[1] == "child" {
-		initContainer()
-		if err := syscall.Sethostname([]byte(container.hostname)); err != nil {
-			log.Fatal(err)
-		}
-
-		err := setupChroot(container.chrootDirectory)
-		if err != nil {
-			log.Fatal(err)
-		}
-
-		command := exec.Command(os.Args[2], os.Args[3:]...)
-		command.Stdin = os.Stdin
-		command.Stdout = os.Stdout
-		command.Stderr = os.Stderr
-		defer cleanup()
-
-		if err := command.Run(); err != nil {
-			log.Fatal(err)
-		}
-		exit(0)
-	}
-}
-
-func exit(code int) {
-	os.Exit(code)
 }
