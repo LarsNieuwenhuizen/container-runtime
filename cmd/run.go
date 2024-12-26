@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/moby/sys/reexec"
 	"github.com/spf13/cobra"
+	"golang.org/x/sys/unix"
 	"log"
 	"os"
 	"os/exec"
@@ -95,6 +96,13 @@ func baseRun(args []string) int {
 				HostID:      os.Getgid(),
 				Size:        1,
 			},
+		},
+		AmbientCaps: []uintptr{
+			unix.CAP_SYS_ADMIN,
+			unix.CAP_SYS_CHROOT,
+			unix.CAP_DAC_OVERRIDE,
+			unix.CAP_SETUID,
+			unix.CAP_SETGID,
 		},
 	}
 
