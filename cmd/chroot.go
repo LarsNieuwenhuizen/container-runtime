@@ -78,6 +78,8 @@ func setupChroot(newRoot string) error {
 		"ls",
 		"echo",
 		"cat",
+		"chmod",
+		"chown",
 		"mount",
 		"hostname",
 		"mkdir",
@@ -86,6 +88,8 @@ func setupChroot(newRoot string) error {
 		"unmount",
 		"unshare",
 		"id",
+		"vi",
+		"dd",
 		"which",
 		"wget",
 	}

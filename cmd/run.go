@@ -24,6 +24,11 @@ var runCmd = &cobra.Command{
 }
 
 func init() {
+	log.Println(os.Getpid())
+	if containerCgroup.cgroupDirectory != "" {
+		_ = containerCgroup.addProcessIDToCgroup(os.Getpid())
+	}
+
 	reexec.Register("initialization", initialization)
 	if reexec.Init() {
 		os.Exit(0)
@@ -115,6 +120,13 @@ func baseRun(args []string) int {
 		log.Fatal("Start base ", err)
 	}
 	fmt.Printf("New namespace created with PID: %d\n", command.Process.Pid)
+
+	containerCgroup, _ = cgroupSetup()
+	containerCgroup.processIDs = command.Process.Pid
+	err := containerCgroup.addProcessIDToCgroup(command.Process.Pid)
+	if err != nil {
+		log.Fatal("Could not link PID to cgroup")
+	}
 
 	// Return the exit code of the command
 	// Wait actually waits for the process to finish
