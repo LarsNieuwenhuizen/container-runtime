@@ -3,10 +3,13 @@ package cmd
 import (
 	"encoding/json"
 	"github.com/LarsNieuwenhuizen/container-runtime/helpers"
+	"log"
 	"os"
+	"strings"
 )
 
-const containerStateFilePath = "/tmp/container_state.json"
+var containerStateFilePath = ""
+var container ContainerBase
 
 type ContainerBase struct {
 	Hostname               string
@@ -14,19 +17,32 @@ type ContainerBase struct {
 	ChrootDirectory        string
 }
 
-var container ContainerBase
-
-func initContainer() {
+func initContainer(saveInformation bool) {
 	name, _ := helpers.GetRandomString(5)
 	container = ContainerBase{
 		Hostname:               name,
 		CleanupAfterCompletion: true,
 		ChrootDirectory:        "/home/lars/containers/" + name,
 	}
+	if saveInformation {
+		containerStateFilePath = strings.Join(
+			[]string{
+				"/tmp/container-",
+				name,
+				".txt",
+			},
+			"",
+		)
+		_ = saveContainerState(containerStateFilePath)
+	}
+	log.Println(containerStateFilePath)
 }
 
-func loadContainerState(filePath string) error {
-	file, err := os.Open(filePath)
+func loadContainerState() error {
+	if containerStateFilePath == "" {
+		log.Fatal("Cannot load state file, no path set")
+	}
+	file, err := os.Open(containerStateFilePath)
 	if err != nil {
 		return err
 	}
